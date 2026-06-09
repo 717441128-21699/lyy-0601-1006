@@ -10,6 +10,9 @@ import type { Schedule, Employee, Holiday, HolidayType } from '@/types'
 
 interface ScheduleCellProps {
   date: string
+  isHighlightedDate?: boolean
+  highlightedEmployeeId?: string
+  highlightedScheduleIds?: string[]
 }
 
 interface ScheduledEmployeeProps {
@@ -17,16 +20,23 @@ interface ScheduledEmployeeProps {
   employee: Employee
   holiday?: Holiday
   onDelete: () => void
+  isHighlighted?: boolean
 }
 
 const ScheduledEmployee: React.FC<ScheduledEmployeeProps> = ({
   schedule,
   employee,
   holiday,
-  onDelete
+  onDelete,
+  isHighlighted = false
 }) => {
   return (
-    <div className="group relative flex items-center gap-2 p-2 rounded-md bg-white border border-gray-200 hover:border-gray-300 transition-colors">
+    <div className={cn(
+      'group relative flex items-center gap-2 p-2 rounded-md bg-white border transition-all duration-200',
+      isHighlighted 
+        ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-300 shadow-md scale-[1.02]' 
+        : 'border-gray-200 hover:border-gray-300'
+    )}>
       {employee.avatar ? (
         <img
           src={employee.avatar}
@@ -71,9 +81,19 @@ interface ShiftSectionProps {
   date: string
   shiftType: 'morning' | 'evening'
   isOver: boolean
+  isHighlightedDate?: boolean
+  highlightedEmployeeId?: string
+  highlightedScheduleIds?: string[]
 }
 
-const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) => {
+const ShiftSection: React.FC<ShiftSectionProps> = ({ 
+  date, 
+  shiftType, 
+  isOver, 
+  isHighlightedDate = false, 
+  highlightedEmployeeId, 
+  highlightedScheduleIds = [] 
+}) => {
   const { schedules, employees, holidays, deleteSchedule, getGapInfo, currentStoreId } = useScheduleStore()
 
   const dropId = `${date}-${shiftType}`
@@ -104,6 +124,8 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
           ? 'border-red-400 bg-red-50/50'
           : isOver
           ? 'border-primary-400 bg-primary-50'
+          : isHighlightedDate
+          ? 'border-amber-400 bg-amber-50/50'
           : 'border-gray-200 bg-gray-50/50 hover:bg-gray-50'
       )}
     >
@@ -123,6 +145,8 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
         {daySchedules.map((schedule: Schedule) => {
           const employee = employees.find((e: Employee) => e.id === schedule.employeeId)
           if (!employee) return null
+          const isHighlighted = highlightedScheduleIds.includes(schedule.id) || 
+                               highlightedEmployeeId === schedule.employeeId
           return (
             <ScheduledEmployee
               key={schedule.id}
@@ -130,6 +154,7 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
               employee={employee}
               holiday={holiday}
               onDelete={() => deleteSchedule(schedule.id)}
+              isHighlighted={isHighlighted}
             />
           )
         })}
@@ -138,7 +163,12 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
   )
 }
 
-export const ScheduleCell: React.FC<ScheduleCellProps> = ({ date }) => {
+export const ScheduleCell: React.FC<ScheduleCellProps> = ({ 
+  date, 
+  isHighlightedDate = false, 
+  highlightedEmployeeId, 
+  highlightedScheduleIds = [] 
+}) => {
   const { holidays, setHoliday } = useScheduleStore()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -244,8 +274,22 @@ export const ScheduleCell: React.FC<ScheduleCellProps> = ({ date }) => {
         </div>
       )}
       <div className="flex flex-col gap-2 p-2">
-        <ShiftSection date={date} shiftType="morning" isOver={isOver} />
-        <ShiftSection date={date} shiftType="evening" isOver={isOver} />
+        <ShiftSection 
+          date={date} 
+          shiftType="morning" 
+          isOver={isOver}
+          isHighlightedDate={isHighlightedDate}
+          highlightedEmployeeId={highlightedEmployeeId}
+          highlightedScheduleIds={highlightedScheduleIds}
+        />
+        <ShiftSection 
+          date={date} 
+          shiftType="evening" 
+          isOver={isOver}
+          isHighlightedDate={isHighlightedDate}
+          highlightedEmployeeId={highlightedEmployeeId}
+          highlightedScheduleIds={highlightedScheduleIds}
+        />
       </div>
     </div>
   )

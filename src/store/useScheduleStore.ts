@@ -12,7 +12,9 @@ import type {
   StoreConfig,
   HolidayType,
   ScheduleConflict,
-  ConflictType
+  ConflictType,
+  PublishRecord,
+  HighlightState
 } from '../types'
 import { loadFromStorage, saveToStorage } from '../utils/storage'
 import { getWeekStart, getWeekDates, isSameDay } from '../utils/dateUtils'
@@ -37,6 +39,7 @@ interface MockData {
   swapRequests: SwapRequest[]
   holidays: Holiday[]
   storeConfigs: StoreConfig[]
+  publishRecords: PublishRecord[]
 }
 
 function generateMockData(): MockData {
@@ -52,22 +55,29 @@ function generateMockData(): MockData {
       storeId: store.id,
       morningRequired: 3,
       eveningRequired: 3
-    }))
+    })),
+    publishRecords: []
   }
 }
 
 interface ScheduleState extends MockData {
   currentStoreId: string
   currentWeekStart: string
+  highlight: HighlightState
   setCurrentStore: (storeId: string) => void
   setCurrentWeek: (weekStart: string) => void
+  setHighlight: (highlight: HighlightState) => void
+  clearHighlight: () => void
   addSchedule: (schedule: Pick<Schedule, 'employeeId' | 'date' | 'shiftType' | 'storeId'>) => void
   updateSchedule: (id: string, updates: Partial<Schedule>) => void
   deleteSchedule: (id: string) => void
+  moveSchedule: (id: string, newDate: string) => void
+  publishSchedules: (weekStart: string) => void
+  markPublishRead: (recordId: string, employeeId: string) => void
+  markPublishConfirmed: (recordId: string, employeeId: string) => void
   createSwapRequest: (request: Omit<SwapRequest, 'id' | 'status' | 'createdAt'>) => void
   approveSwapRequest: (id: string, reviewedBy: string) => void
   rejectSwapRequest: (id: string, reviewedBy: string, rejectReason: string) => void
-  publishSchedules: (weekStart: string) => void
   copyLastWeekSchedule: () => void
   importAttendance: (attendances: Omit<Attendance, 'id'>[]) => void
   markAttendanceStatus: (id: string, status: AttendanceStatus, remark?: string, minutes?: number) => void
@@ -78,6 +88,8 @@ interface ScheduleState extends MockData {
   setHolidayBatch: (startDate: string, endDate: string, type: HolidayType, name?: string, payMultiplier?: number) => void
   getGapInfo: (date: string, shiftType: 'morning' | 'evening') => { scheduled: number; required: number; gap: number }
   getScheduleConflicts: (weekStart: string) => ScheduleConflict[]
+  getPublishRecords: (storeId?: string, weekStart?: string) => PublishRecord[]
+  calculateHolidayBatchImpact: (startDate: string, endDate: string, type: HolidayType, payMultiplier?: number) => { affectedDates: string[]; costChange: number; originalCost: number; newCost: number }
 }
 
 const mockData = generateMockData()
@@ -93,7 +105,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
       attendances,
       swapRequests,
       holidays,
-      storeConfigs
+      storeConfigs,
+      publishRecords
     } = get()
     saveToStorage(STORAGE_KEY, {
       stores,
@@ -103,7 +116,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
       attendances,
       swapRequests,
       holidays,
-      storeConfigs
+      storeConfigs,
+      publishRecords
     })
   }
 
@@ -111,6 +125,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
     ...initialState,
     currentStoreId: initialState.stores[0]?.id || '',
     currentWeekStart: getWeekStart(new Date()),
+    highlight: {},
 
     setCurrentStore: (storeId: string) => {
       set({ currentStoreId: storeId })
@@ -118,6 +133,27 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
 
     setCurrentWeek: (weekStart: string) => {
       set({ currentWeekStart: weekStart })
+    },
+
+    setHighlight: (highlight) => {
+      set({ highlight })
+    },
+
+    clearHighlight: () => {
+      set({ highlight: {} })
+    },
+
+    moveSchedule: (id, newDate) => {
+      const state = get()
+      const schedule = state.schedules.find(s => s.id === id)
+      if (!schedule) return
+      const timeRange = getShiftTimeRange(schedule.shiftType)
+      set(state => ({
+        schedules: state.schedules.map(s =>
+          s.id === id ? { ...s, date: newDate, startTime: timeRange.startTime, endTime: timeRange.endTime } : s
+        )
+      }))
+      saveState()
     },
 
     addSchedule: (schedule) => {
@@ -239,13 +275,62 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
     },
 
     publishSchedules: (weekStart) => {
+      const state = get()
       const weekDates = getWeekDates(weekStart)
+      const publishedSchedules = state.schedules.filter(s =>
+        weekDates.some(d => isSameDay(s.date, d)) && 
+        s.status === 'draft' && 
+        s.storeId === state.currentStoreId
+      )
+      const employeeIds = [...new Set(publishedSchedules.map(s => s.employeeId))]
+      
+      const newRecord: PublishRecord = {
+        id: `publish-${Date.now()}`,
+        storeId: state.currentStoreId,
+        weekStart,
+        publishedAt: new Date().toISOString(),
+        publishedBy: '张店长',
+        employeeIds,
+        readEmployeeIds: [],
+        confirmedEmployeeIds: [],
+        scheduleCount: publishedSchedules.length
+      }
+
       set(state => ({
         schedules: state.schedules.map(s => {
           if (weekDates.some(d => isSameDay(s.date, d)) && s.status === 'draft') {
             return { ...s, status: 'published' }
           }
           return s
+        }),
+        publishRecords: [...state.publishRecords, newRecord]
+      }))
+      saveState()
+    },
+
+    markPublishRead: (recordId, employeeId) => {
+      set(state => ({
+        publishRecords: state.publishRecords.map(r => {
+          if (r.id !== recordId) return r
+          if (r.readEmployeeIds.includes(employeeId)) return r
+          return { ...r, readEmployeeIds: [...r.readEmployeeIds, employeeId] }
+        })
+      }))
+      saveState()
+    },
+
+    markPublishConfirmed: (recordId, employeeId) => {
+      set(state => ({
+        publishRecords: state.publishRecords.map(r => {
+          if (r.id !== recordId) return r
+          if (r.confirmedEmployeeIds.includes(employeeId)) return r
+          return { 
+            ...r, 
+            confirmedEmployeeIds: [...r.confirmedEmployeeIds, employeeId],
+            readEmployeeIds: r.readEmployeeIds.includes(employeeId) 
+              ? r.readEmployeeIds 
+              : [...r.readEmployeeIds, employeeId]
+          }
         })
       }))
       saveState()
@@ -546,6 +631,54 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
         const severityOrder = { high: 0, medium: 1, low: 2 }
         return severityOrder[a.severity] - severityOrder[b.severity]
       })
+    },
+
+    getPublishRecords: (storeId, weekStart) => {
+      const state = get()
+      return state.publishRecords
+        .filter(r => !storeId || r.storeId === storeId)
+        .filter(r => !weekStart || r.weekStart === weekStart)
+        .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+    },
+
+    calculateHolidayBatchImpact: (startDate, endDate, type, payMultiplier) => {
+      const state = get()
+      const start = parseISO(startDate)
+      const end = parseISO(endDate)
+      const affectedDates: string[] = []
+      
+      let current = new Date(start)
+      while (current <= end) {
+        affectedDates.push(format(current, 'yyyy-MM-dd'))
+        current = addDays(current, 1)
+      }
+
+      const defaultMultiplier = type === 'legal' ? 3 : type === 'rest' ? 2 : 1
+      const newMultiplier = payMultiplier ?? defaultMultiplier
+
+      let originalCost = 0
+      let newCost = 0
+
+      state.schedules.forEach(schedule => {
+        if (!affectedDates.some(d => isSameDay(schedule.date, d))) return
+        if (schedule.shiftType === 'rest') return
+        
+        const employee = state.employees.find(e => e.id === schedule.employeeId)
+        if (!employee) return
+
+        const existingHoliday = state.holidays.find(h => isSameDay(h.date, schedule.date))
+        const originalMultiplier = existingHoliday ? existingHoliday.payMultiplier : 1
+        
+        originalCost += employee.hourlyRate * schedule.hours * originalMultiplier
+        newCost += employee.hourlyRate * schedule.hours * newMultiplier
+      })
+
+      return {
+        affectedDates,
+        originalCost,
+        newCost,
+        costChange: newCost - originalCost
+      }
     }
   }
 })

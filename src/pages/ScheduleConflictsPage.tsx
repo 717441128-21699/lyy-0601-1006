@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Calendar, ChevronLeft, ChevronRight, Store, Users, Clock, AlertCircle, ExternalLink, Search, Filter } from 'lucide-react'
+import { AlertTriangle, Calendar, ChevronLeft, ChevronRight, Store, Users, Clock, AlertCircle, ExternalLink, Search, Filter, Move, Trash2, CheckCircle } from 'lucide-react'
 import { format, addDays, parseISO } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
 import { Card, CardContent } from '@/components/ui/Card'
@@ -26,10 +26,21 @@ const severityConfig = {
 
 export default function ScheduleConflictsPage() {
   const navigate = useNavigate()
-  const { stores, employees, currentWeekStart, setCurrentWeek, getScheduleConflicts, setCurrentStore } = useScheduleStore()
+  const { 
+    stores, 
+    employees, 
+    currentWeekStart, 
+    setCurrentWeek, 
+    getScheduleConflicts, 
+    setCurrentStore,
+    setHighlight,
+    moveSchedule,
+    deleteSchedule
+  } = useScheduleStore()
   const [selectedStore, setSelectedStore] = useState('')
   const [selectedType, setSelectedType] = useState<string>('')
   const [searchText, setSearchText] = useState('')
+  const [notification, setNotification] = useState<{ type: 'success' | 'warning' | 'error'; message: string } | null>(null)
 
   const weekDates = useMemo(() => {
     const start = parseISO(currentWeekStart)
@@ -75,7 +86,33 @@ export default function ScheduleConflictsPage() {
     setCurrentStore(employees.find(e => e.id === conflict.employeeId)?.storeId || '')
     const targetDate = conflict.type === 'over_hours' ? weekDates[0] : conflict.date
     setCurrentWeek(targetDate)
+    setHighlight({
+      employeeId: conflict.employeeId,
+      scheduleIds: conflict.relatedScheduleIds,
+      date: conflict.type === 'over_hours' ? undefined : conflict.date
+    })
     navigate('/')
+  }
+
+  const showNotification = (type: 'success' | 'warning' | 'error', message: string) => {
+    setNotification({ type, message })
+    setTimeout(() => setNotification(null), 3000)
+  }
+
+  const handleMoveSchedule = (conflict: ScheduleConflict) => {
+    if (conflict.relatedScheduleIds.length === 0) return
+    const scheduleId = conflict.relatedScheduleIds[0]
+    const currentDate = conflict.date
+    const nextDate = format(addDays(parseISO(currentDate), 1), 'yyyy-MM-dd')
+    moveSchedule(scheduleId, nextDate)
+    showNotification('success', '班次已移动到下一天')
+  }
+
+  const handleDeleteSchedule = (conflict: ScheduleConflict) => {
+    if (conflict.relatedScheduleIds.length === 0) return
+    const scheduleId = conflict.relatedScheduleIds[0]
+    deleteSchedule(scheduleId)
+    showNotification('success', '班次已删除')
   }
 
   const formatDateLabel = (dateStr: string) => {
@@ -198,15 +235,41 @@ export default function ScheduleConflictsPage() {
                         </div>
                         <p className="text-sm text-gray-600 mt-1">{conflict.description}</p>
                       </div>
-                      <Button 
-                        variant="ghost" 
-                        size="sm"
-                        onClick={() => handleJumpToCalendar(conflict)}
-                        className="flex items-center gap-1.5"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        跳转日历
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        {conflict.type !== 'over_hours' && (
+                          <>
+                            <Button 
+                              variant="secondary" 
+                              size="sm"
+                              onClick={() => handleMoveSchedule(conflict)}
+                              className="flex items-center gap-1.5"
+                              title="移到下一天"
+                            >
+                              <Move className="w-3.5 h-3.5" />
+                              移动
+                            </Button>
+                            <Button 
+                              variant="ghost" 
+                              size="sm"
+                              onClick={() => handleDeleteSchedule(conflict)}
+                              className="flex items-center gap-1.5 text-red-600 hover:text-red-700 hover:bg-red-50"
+                              title="删除班次"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              删除
+                            </Button>
+                          </>
+                        )}
+                        <Button 
+                          variant="ghost" 
+                          size="sm"
+                          onClick={() => handleJumpToCalendar(conflict)}
+                          className="flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          跳转日历
+                        </Button>
+                      </div>
                     </div>
                   </CardContent>
                 </Card>

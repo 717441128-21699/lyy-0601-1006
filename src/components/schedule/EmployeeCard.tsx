@@ -9,9 +9,10 @@ import type { Employee, Position } from '@/types'
 
 interface EmployeeCardProps {
   employee: Employee
+  isHighlighted?: boolean
 }
 
-export const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee }) => {
+export const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, isHighlighted = false }) => {
   const { positions, schedules, currentWeekStart } = useScheduleStore()
 
   const position = positions.find((p: Position) => p.id === employee.positionId)
@@ -44,7 +45,8 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee }) => {
         'flex items-center gap-3 p-3 rounded-lg border bg-white cursor-grab active:cursor-grabbing',
         'transition-all duration-200 hover:shadow-md hover:border-gray-300',
         isDragging && 'shadow-xl border-primary-400 ring-2 ring-primary-200',
-        overHours && 'border-red-300 bg-red-50'
+        overHours && 'border-red-300 bg-red-50',
+        isHighlighted && 'ring-4 ring-amber-400 border-amber-500 bg-amber-50 scale-105 shadow-lg'
       )}
     >
       {employee.avatar ? (

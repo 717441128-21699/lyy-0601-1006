@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   DndContext,
   DragEndEvent,
@@ -18,7 +18,8 @@ import {
   Filter,
   Store,
   Users,
-  AlertTriangle
+  AlertTriangle,
+  X
 } from 'lucide-react'
 import { addDays, format, parseISO } from 'date-fns'
 import { cn } from '@/lib/utils'
@@ -49,14 +50,27 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
     schedules,
     currentStoreId,
     currentWeekStart,
+    highlight,
     setCurrentStore,
     setCurrentWeek,
+    setHighlight,
+    clearHighlight,
     addSchedule,
     deleteSchedule,
     publishSchedules,
     copyLastWeekSchedule,
     getGapInfo
   } = store
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (highlight.employeeId || highlight.scheduleIds?.length) {
+        clearHighlight()
+      }
+    }
+    document.addEventListener('click', handleClickOutside)
+    return () => document.removeEventListener('click', handleClickOutside)
+  }, [highlight, clearHighlight])
 
   const [activeId, setActiveId] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'week' | 'month'>('week')
@@ -77,7 +91,7 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
       totalGap += Math.max(0, morningGap.gap) + Math.max(0, eveningGap.gap)
     })
     return totalGap
-  }, [weekDates, getGapInfo])
+  }, [weekDates, getGapInfo, schedules, currentStoreId])
 
   const filteredEmployees = useMemo(() => {
     return employees.filter((e: Employee) => {
@@ -263,6 +277,18 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
           </div>
         )}
 
+        {highlight.employeeId && (
+          <div className="px-4 py-2 bg-amber-50 border-b border-amber-100 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-500" />
+            <span className="text-sm font-medium text-amber-700">
+              已定位到相关员工和班次，点击空白处取消高亮
+            </span>
+            <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); clearHighlight(); }} className="ml-auto p-1 h-auto">
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
+        )}
+
         <div className="flex flex-1 overflow-hidden">
           <div className="w-72 border-r border-gray-200 bg-white flex flex-col">
             <div className="p-4 border-b border-gray-100">
@@ -281,7 +307,11 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
                 </div>
               ) : (
                 filteredEmployees.map((employee: Employee) => (
-                  <EmployeeCard key={employee.id} employee={employee} />
+                  <EmployeeCard 
+                    key={employee.id} 
+                    employee={employee} 
+                    isHighlighted={highlight.employeeId === employee.id}
+                  />
                 ))
               )}
             </div>
@@ -290,7 +320,13 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
           <div className="flex-1 overflow-x-auto p-4">
             <div className="grid grid-cols-7 gap-3 min-w-[900px]">
               {weekDates.map((date) => (
-                <ScheduleCell key={date} date={date} />
+                <ScheduleCell 
+                  key={date} 
+                  date={date} 
+                  isHighlightedDate={highlight.date === date}
+                  highlightedEmployeeId={highlight.employeeId}
+                  highlightedScheduleIds={highlight.scheduleIds || []}
+                />
               ))}
             </div>
           </div>

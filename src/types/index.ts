@@ -109,3 +109,21 @@ export interface ScheduleConflict {
   shiftType?: ShiftType
   relatedScheduleIds: string[]
 }
+
+export interface PublishRecord {
+  id: string
+  storeId: string
+  weekStart: string
+  publishedAt: string
+  publishedBy: string
+  employeeIds: string[]
+  readEmployeeIds: string[]
+  confirmedEmployeeIds: string[]
+  scheduleCount: number
+}
+
+export interface HighlightState {
+  employeeId?: string
+  scheduleIds?: string[]
+  date?: string
+}
