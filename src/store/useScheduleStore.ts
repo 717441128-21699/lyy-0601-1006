@@ -1,0 +1,326 @@
+import { create } from 'zustand'
+import type {
+  Store,
+  Position,
+  Employee,
+  Schedule,
+  Attendance,
+  SwapRequest,
+  Holiday,
+  ShiftType,
+  AttendanceStatus
+} from '../types'
+import { loadFromStorage, saveToStorage } from '../utils/storage'
+import { getWeekStart, getWeekDates, isSameDay } from '../utils/dateUtils'
+import { getShiftTimeRange } from '../utils/scheduleUtils'
+import { addDays, format, parseISO } from 'date-fns'
+import { mockStores } from '../data/mockStores'
+import { mockPositions } from '../data/mockPositions'
+import { mockEmployees } from '../data/mockEmployees'
+import { mockSchedules } from '../data/mockSchedules'
+import { mockAttendances } from '../data/mockAttendances'
+import { mockHolidays } from '../data/mockHolidays'
+import { mockSwapRequests } from '../data/mockSwapRequests'
+
+const STORAGE_KEY = 'schedule-store-v2'
+
+interface MockData {
+  stores: Store[]
+  positions: Position[]
+  employees: Employee[]
+  schedules: Schedule[]
+  attendances: Attendance[]
+  swapRequests: SwapRequest[]
+  holidays: Holiday[]
+}
+
+function generateMockData(): MockData {
+  return {
+    stores: mockStores,
+    positions: mockPositions,
+    employees: mockEmployees,
+    schedules: mockSchedules,
+    attendances: mockAttendances,
+    swapRequests: mockSwapRequests,
+    holidays: mockHolidays
+  }
+}
+
+interface ScheduleState extends MockData {
+  currentStoreId: string
+  currentWeekStart: string
+  setCurrentStore: (storeId: string) => void
+  setCurrentWeek: (weekStart: string) => void
+  addSchedule: (schedule: Pick<Schedule, 'employeeId' | 'date' | 'shiftType' | 'storeId'>) => void
+  updateSchedule: (id: string, updates: Partial<Schedule>) => void
+  deleteSchedule: (id: string) => void
+  createSwapRequest: (request: Omit<SwapRequest, 'id' | 'status' | 'createdAt'>) => void
+  approveSwapRequest: (id: string, reviewedBy: string) => void
+  rejectSwapRequest: (id: string, reviewedBy: string, rejectReason: string) => void
+  publishSchedules: (weekStart: string) => void
+  copyLastWeekSchedule: () => void
+  importAttendance: (attendances: Omit<Attendance, 'id'>[]) => void
+  markAttendanceStatus: (id: string, status: AttendanceStatus, remark?: string, minutes?: number) => void
+  addEmployee: (employee: Omit<Employee, 'id'>) => void
+  updateEmployee: (id: string, updates: Partial<Employee>) => void
+  deleteEmployee: (id: string) => void
+}
+
+const mockData = generateMockData()
+const initialState: MockData = loadFromStorage<MockData>(STORAGE_KEY, mockData)
+
+export const useScheduleStore = create<ScheduleState>((set, get) => {
+  const saveState = () => {
+    const {
+      stores,
+      positions,
+      employees,
+      schedules,
+      attendances,
+      swapRequests,
+      holidays
+    } = get()
+    saveToStorage(STORAGE_KEY, {
+      stores,
+      positions,
+      employees,
+      schedules,
+      attendances,
+      swapRequests,
+      holidays
+    })
+  }
+
+  return {
+    ...initialState,
+    currentStoreId: initialState.stores[0]?.id || '',
+    currentWeekStart: getWeekStart(new Date()),
+
+    setCurrentStore: (storeId: string) => {
+      set({ currentStoreId: storeId })
+    },
+
+    setCurrentWeek: (weekStart: string) => {
+      set({ currentWeekStart: weekStart })
+    },
+
+    addSchedule: (schedule) => {
+      const timeRange = getShiftTimeRange(schedule.shiftType)
+      const newSchedule: Schedule = {
+        ...schedule,
+        id: `schedule-${Date.now()}`,
+        startTime: timeRange.startTime,
+        endTime: timeRange.endTime,
+        hours: timeRange.hours,
+        status: 'draft'
+      }
+      set(state => ({ schedules: [...state.schedules, newSchedule] }))
+      saveState()
+    },
+
+    updateSchedule: (id, updates) => {
+      set(state => ({
+        schedules: state.schedules.map(s =>
+          s.id === id ? { ...s, ...updates } : s
+        )
+      }))
+      saveState()
+    },
+
+    deleteSchedule: (id) => {
+      set(state => ({
+        schedules: state.schedules.filter(s => s.id !== id)
+      }))
+      saveState()
+    },
+
+    createSwapRequest: (request) => {
+      const newRequest: SwapRequest = {
+        ...request,
+        id: `swap-${Date.now()}`,
+        status: 'pending',
+        createdAt: new Date().toISOString()
+      }
+      set(state => ({
+        swapRequests: [...state.swapRequests, newRequest]
+      }))
+      saveState()
+    },
+
+    approveSwapRequest: (id, reviewedBy) => {
+      const state = get()
+      const request = state.swapRequests.find(r => r.id === id)
+      if (!request) return
+
+      const requesterSchedule = state.schedules.find(
+        s => s.employeeId === request.requesterId && isSameDay(s.date, request.requesterDate)
+      )
+      const targetSchedule = state.schedules.find(
+        s => s.employeeId === request.targetId && isSameDay(s.date, request.targetDate)
+      )
+
+      if (requesterSchedule && targetSchedule) {
+        set(state => ({
+          schedules: state.schedules.map(s => {
+            if (s.id === requesterSchedule.id) {
+              return {
+                ...s,
+                employeeId: request.targetId,
+                date: request.targetDate,
+                shiftType: targetSchedule.shiftType,
+                startTime: targetSchedule.startTime,
+                endTime: targetSchedule.endTime,
+                hours: targetSchedule.hours
+              }
+            }
+            if (s.id === targetSchedule.id) {
+              return {
+                ...s,
+                employeeId: request.requesterId,
+                date: request.requesterDate,
+                shiftType: requesterSchedule.shiftType,
+                startTime: requesterSchedule.startTime,
+                endTime: requesterSchedule.endTime,
+                hours: requesterSchedule.hours
+              }
+            }
+            return s
+          }),
+          swapRequests: state.swapRequests.map(r =>
+            r.id === id
+              ? {
+                  ...r,
+                  status: 'approved',
+                  reviewedAt: new Date().toISOString(),
+                  reviewedBy
+                }
+              : r
+          )
+        }))
+        saveState()
+      }
+    },
+
+    rejectSwapRequest: (id, reviewedBy, rejectReason) => {
+      set(state => ({
+        swapRequests: state.swapRequests.map(r =>
+          r.id === id
+            ? {
+                ...r,
+                status: 'rejected',
+                reviewedAt: new Date().toISOString(),
+                reviewedBy,
+                rejectReason
+              }
+            : r
+        )
+      }))
+      saveState()
+    },
+
+    publishSchedules: (weekStart) => {
+      const weekDates = getWeekDates(weekStart)
+      set(state => ({
+        schedules: state.schedules.map(s => {
+          if (weekDates.some(d => isSameDay(s.date, d)) && s.status === 'draft') {
+            return { ...s, status: 'published' }
+          }
+          return s
+        })
+      }))
+      saveState()
+    },
+
+    copyLastWeekSchedule: () => {
+      const state = get()
+      const currentWeekStart = parseISO(state.currentWeekStart)
+      const lastWeekStart = addDays(currentWeekStart, -7)
+      const lastWeekDates = getWeekDates(format(lastWeekStart, 'yyyy-MM-dd'))
+      const currentWeekDates = getWeekDates(state.currentWeekStart)
+
+      const lastWeekSchedules = state.schedules.filter(s =>
+        lastWeekDates.some(d => isSameDay(s.date, d))
+      )
+
+      const newSchedules = lastWeekSchedules.map(s => {
+        const dayIndex = lastWeekDates.findIndex(d => isSameDay(s.date, d))
+        const newDate = currentWeekDates[dayIndex]
+        const timeRange = getShiftTimeRange(s.shiftType)
+        return {
+          id: `schedule-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+          employeeId: s.employeeId,
+          date: newDate,
+          shiftType: s.shiftType as ShiftType,
+          startTime: timeRange.startTime,
+          endTime: timeRange.endTime,
+          hours: timeRange.hours,
+          storeId: s.storeId,
+          status: 'draft' as const
+        } as Schedule
+      })
+
+      const existingDates = new Set(
+        state.schedules
+          .filter(s => currentWeekDates.some(d => isSameDay(s.date, d)))
+          .map(s => `${s.employeeId}-${s.date}`)
+      )
+
+      const schedulesToAdd = newSchedules.filter(
+        s => !existingDates.has(`${s.employeeId}-${s.date}`)
+      )
+
+      set(state => ({
+        schedules: [...state.schedules, ...schedulesToAdd]
+      }))
+      saveState()
+    },
+
+    importAttendance: (attendances) => {
+      const newAttendances = attendances.map((a, index) => ({
+        ...a,
+        id: `att-${Date.now()}-${index}`
+      })) as Attendance[]
+
+      set(state => {
+        const existingIds = new Set(state.attendances.map(a => a.id))
+        const uniqueNew = newAttendances.filter(a => !existingIds.has(a.id))
+        return { attendances: [...state.attendances, ...uniqueNew] }
+      })
+      saveState()
+    },
+
+    markAttendanceStatus: (id, status, remark, minutes) => {
+      set(state => ({
+        attendances: state.attendances.map(a =>
+          a.id === id ? { ...a, status, note: remark, lateMinutes: minutes, earlyMinutes: minutes } : a
+        )
+      }))
+      saveState()
+    },
+
+    addEmployee: (employee) => {
+      const newEmployee: Employee = {
+        ...employee,
+        id: `emp-${Date.now()}`
+      }
+      set(state => ({ employees: [...state.employees, newEmployee] }))
+      saveState()
+    },
+
+    updateEmployee: (id, updates) => {
+      set(state => ({
+        employees: state.employees.map(e =>
+          e.id === id ? { ...e, ...updates } : e
+        )
+      }))
+      saveState()
+    },
+
+    deleteEmployee: (id) => {
+      set(state => ({
+        employees: state.employees.filter(e => e.id !== id)
+      }))
+      saveState()
+    }
+  }
+})
