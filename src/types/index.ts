@@ -95,3 +95,17 @@ export interface StoreConfig {
 }
 
 export type HolidayType = 'legal' | 'rest' | 'workday'
+
+export type ConflictType = 'consecutive_shifts' | 'cross_store' | 'over_hours' | 'duplicate_shift'
+
+export interface ScheduleConflict {
+  id: string
+  type: ConflictType
+  employeeId: string
+  employeeName: string
+  date: string
+  description: string
+  severity: 'high' | 'medium' | 'low'
+  shiftType?: ShiftType
+  relatedScheduleIds: string[]
+}

@@ -134,10 +134,23 @@ export default function AttendancePage() {
   const handleMarkConfirm = () => {
     if (!selectedRecord) return
     const aid = selectedRecord.attendance?.id
+    const minutes = markMinutes ? parseInt(markMinutes) : undefined
     if (aid) {
-      markAttendanceStatus(aid, markStatus, markRemark, markMinutes ? parseInt(markMinutes) : undefined)
+      markAttendanceStatus(aid, markStatus, markRemark, minutes)
     } else if (selectedRecord.schedule) {
-      importAttendance([{ scheduleId: selectedRecord.schedule.id, employeeId: selectedRecord.employeeId, date: selectedRecord.date, status: markStatus, note: markRemark }])
+      const attendanceData: Omit<Attendance, 'id'> = {
+        scheduleId: selectedRecord.schedule.id,
+        employeeId: selectedRecord.employeeId,
+        date: selectedRecord.date,
+        status: markStatus,
+        note: markRemark
+      }
+      if (markStatus === 'late') {
+        attendanceData.lateMinutes = minutes
+      } else if (markStatus === 'early') {
+        attendanceData.earlyMinutes = minutes
+      }
+      importAttendance([attendanceData])
     }
     setModalOpen(false)
     showNotification('success', '状态标记成功')

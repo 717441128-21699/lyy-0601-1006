@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { Calendar, Users, ArrowLeftRight, Clock, BarChart3 } from 'lucide-react'
+import { Calendar, Users, ArrowLeftRight, Clock, BarChart3, AlertTriangle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface NavItem {
@@ -13,6 +13,7 @@ const navItems: NavItem[] = [
   { path: '/employees', label: '员工档案', icon: Users },
   { path: '/swap-approvals', label: '调班审批', icon: ArrowLeftRight },
   { path: '/attendance', label: '考勤对照', icon: Clock },
+  { path: '/conflicts', label: '冲突检查', icon: AlertTriangle },
   { path: '/statistics', label: '排班统计', icon: BarChart3 },
 ]
 

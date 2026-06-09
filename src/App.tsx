@@ -5,6 +5,7 @@ import EmployeesPage from '@/pages/EmployeesPage'
 import SwapApprovalsPage from '@/pages/SwapApprovalsPage'
 import AttendancePage from '@/pages/AttendancePage'
 import StatisticsPage from '@/pages/StatisticsPage'
+import ScheduleConflictsPage from '@/pages/ScheduleConflictsPage'
 import './index.css'
 
 export default function App() {
@@ -17,6 +18,7 @@ export default function App() {
           <Route path="/swap-approvals" element={<SwapApprovalsPage />} />
           <Route path="/attendance" element={<AttendancePage />} />
           <Route path="/statistics" element={<StatisticsPage />} />
+          <Route path="/conflicts" element={<ScheduleConflictsPage />} />
         </Route>
       </Routes>
     </Router>

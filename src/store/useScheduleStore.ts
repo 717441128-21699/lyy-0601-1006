@@ -10,7 +10,9 @@ import type {
   ShiftType,
   AttendanceStatus,
   StoreConfig,
-  HolidayType
+  HolidayType,
+  ScheduleConflict,
+  ConflictType
 } from '../types'
 import { loadFromStorage, saveToStorage } from '../utils/storage'
 import { getWeekStart, getWeekDates, isSameDay } from '../utils/dateUtils'
@@ -73,7 +75,9 @@ interface ScheduleState extends MockData {
   updateEmployee: (id: string, updates: Partial<Employee>) => void
   deleteEmployee: (id: string) => void
   setHoliday: (date: string, type: HolidayType, name?: string, payMultiplier?: number) => void
+  setHolidayBatch: (startDate: string, endDate: string, type: HolidayType, name?: string, payMultiplier?: number) => void
   getGapInfo: (date: string, shiftType: 'morning' | 'evening') => { scheduled: number; required: number; gap: number }
+  getScheduleConflicts: (weekStart: string) => ScheduleConflict[]
 }
 
 const mockData = generateMockData()
@@ -397,6 +401,151 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
         required,
         gap: required - scheduled
       }
+    },
+
+    setHolidayBatch: (startDate, endDate, type, name, payMultiplier) => {
+      const state = get()
+      const start = parseISO(startDate)
+      const end = parseISO(endDate)
+      const dates: string[] = []
+      
+      let current = new Date(start)
+      while (current <= end) {
+        dates.push(format(current, 'yyyy-MM-dd'))
+        current = addDays(current, 1)
+      }
+
+      if (type === 'workday') {
+        set(state => ({
+          holidays: state.holidays.filter(h => !dates.some(d => isSameDay(h.date, d)))
+        }))
+      } else {
+        const defaultPayMultiplier = type === 'legal' ? 3 : 2
+        const defaultName = type === 'legal' ? '法定节假日' : '休息日'
+        const newHolidays = dates.map((date, index) => {
+          const existingIndex = state.holidays.findIndex(h => isSameDay(h.date, date))
+          return {
+            id: existingIndex >= 0 
+              ? state.holidays[existingIndex].id 
+              : `holiday-${Date.now()}-${index}`,
+            date,
+            name: name || defaultName,
+            type: type as 'legal' | 'rest',
+            payMultiplier: payMultiplier ?? defaultPayMultiplier
+          } as Holiday
+        })
+        
+        set(state => {
+          const existingDates = new Set(state.holidays.map(h => h.date))
+          const updatedHolidays = state.holidays.filter(h => !dates.some(d => isSameDay(h.date, d)))
+          return {
+            holidays: [...updatedHolidays, ...newHolidays]
+          }
+        })
+      }
+      saveState()
+    },
+
+    getScheduleConflicts: (weekStart) => {
+      const state = get()
+      const weekDates = getWeekDates(weekStart)
+      const conflicts: ScheduleConflict[] = []
+      const MAX_WEEKLY_HOURS = 40
+
+      const getEmployeeName = (employeeId: string) => {
+        const emp = state.employees.find(e => e.id === employeeId)
+        return emp?.name || '未知员工'
+      }
+
+      const formatDateLabel = (dateStr: string) => {
+        const d = parseISO(dateStr)
+        const dayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+        return `${format(d, 'MM月dd日')} ${dayNames[d.getDay()]}`
+      }
+
+      state.employees.forEach(employee => {
+        const employeeSchedules = state.schedules.filter(s => 
+          s.employeeId === employee.id && 
+          weekDates.some(d => isSameDay(s.date, d)) &&
+          s.shiftType !== 'rest'
+        )
+
+        if (employeeSchedules.length === 0) return
+
+        const weeklyHours = employeeSchedules.reduce((sum, s) => sum + s.hours, 0)
+        if (weeklyHours > MAX_WEEKLY_HOURS) {
+          conflicts.push({
+            id: `conflict-overhours-${employee.id}`,
+            type: 'over_hours',
+            employeeId: employee.id,
+            employeeName: employee.name,
+            date: weekStart,
+            description: `本周工时 ${weeklyHours.toFixed(1)} 小时，超过上限 ${MAX_WEEKLY_HOURS} 小时`,
+            severity: 'high',
+            relatedScheduleIds: employeeSchedules.map(s => s.id)
+          })
+        }
+
+        weekDates.forEach(date => {
+          const daySchedules = employeeSchedules.filter(s => isSameDay(s.date, date))
+          
+          if (daySchedules.length > 1) {
+            const hasMorning = daySchedules.some(s => s.shiftType === 'morning')
+            const hasEvening = daySchedules.some(s => s.shiftType === 'evening')
+            
+            if (hasMorning && hasEvening) {
+              conflicts.push({
+                id: `conflict-consecutive-${employee.id}-${date}`,
+                type: 'consecutive_shifts',
+                employeeId: employee.id,
+                employeeName: employee.name,
+                date,
+                description: `${formatDateLabel(date)} 早晚班连排（早班+晚班共16小时）`,
+                severity: 'high',
+                shiftType: 'morning',
+                relatedScheduleIds: daySchedules.map(s => s.id)
+              })
+            }
+
+            const storeIds = new Set(daySchedules.map(s => s.storeId))
+            if (storeIds.size > 1) {
+              const storeNames = Array.from(storeIds).map(sid => 
+                state.stores.find(s => s.id === sid)?.name || sid
+              ).join('、')
+              conflicts.push({
+                id: `conflict-crossstore-${employee.id}-${date}`,
+                type: 'cross_store',
+                employeeId: employee.id,
+                employeeName: employee.name,
+                date,
+                description: `${formatDateLabel(date)} 跨门店排班（${storeNames}）`,
+                severity: 'medium',
+                relatedScheduleIds: daySchedules.map(s => s.id)
+              })
+            }
+
+            const shiftTypes = daySchedules.map(s => s.shiftType)
+            const hasDuplicate = shiftTypes.length !== new Set(shiftTypes).size
+            if (hasDuplicate) {
+              conflicts.push({
+                id: `conflict-duplicate-${employee.id}-${date}`,
+                type: 'duplicate_shift',
+                employeeId: employee.id,
+                employeeName: employee.name,
+                date,
+                description: `${formatDateLabel(date)} 同一班次重复排班`,
+                severity: 'high',
+                relatedScheduleIds: daySchedules.map(s => s.id)
+              })
+            }
+          }
+        })
+      })
+
+      return conflicts.sort((a, b) => {
+        const severityOrder = { high: 0, medium: 1, low: 2 }
+        return severityOrder[a.severity] - severityOrder[b.severity]
+      })
     }
   }
 })

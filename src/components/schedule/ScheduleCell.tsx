@@ -74,7 +74,7 @@ interface ShiftSectionProps {
 }
 
 const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) => {
-  const { schedules, employees, holidays, deleteSchedule, getGapInfo } = useScheduleStore()
+  const { schedules, employees, holidays, deleteSchedule, getGapInfo, currentStoreId } = useScheduleStore()
 
   const dropId = `${date}-${shiftType}`
   const { setNodeRef } = useDroppable({
@@ -87,7 +87,7 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
   })
 
   const daySchedules = schedules.filter(
-    (s: Schedule) => s.date === date && s.shiftType === shiftType
+    (s: Schedule) => s.date === date && s.shiftType === shiftType && s.storeId === currentStoreId
   )
 
   const holiday = isHoliday(date, holidays)
