@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Calendar, ChevronLeft, ChevronRight, Store, Users, Clock, AlertCircle, ExternalLink, Search, Filter, Move, Trash2, CheckCircle } from 'lucide-react'
+import { AlertTriangle, Calendar, ChevronLeft, ChevronRight, Store, Users, Clock, AlertCircle, ExternalLink, Search, Filter, Move, Trash2, CheckCircle, Coffee } from 'lucide-react'
 import { format, addDays, parseISO } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
 import { Card, CardContent } from '@/components/ui/Card'
@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Select } from '@/components/ui/Select'
 import { Input } from '@/components/ui/Input'
+import { Modal } from '@/components/ui/Modal'
 import { useScheduleStore } from '@/store/useScheduleStore'
+import { getWeekStart } from '@/utils/dateUtils'
 import type { ScheduleConflict, ConflictType } from '@/types'
 
 const conflictTypeConfig: Record<ConflictType, { label: string; color: string; icon: React.ElementType }> = {
@@ -35,12 +37,16 @@ export default function ScheduleConflictsPage() {
     setCurrentStore,
     setHighlight,
     moveSchedule,
+    setScheduleToRest,
     deleteSchedule
   } = useScheduleStore()
   const [selectedStore, setSelectedStore] = useState('')
   const [selectedType, setSelectedType] = useState<string>('')
   const [searchText, setSearchText] = useState('')
   const [notification, setNotification] = useState<{ type: 'success' | 'warning' | 'error'; message: string } | null>(null)
+  const [showMoveModal, setShowMoveModal] = useState(false)
+  const [selectedConflict, setSelectedConflict] = useState<ScheduleConflict | null>(null)
+  const [targetDate, setTargetDate] = useState('')
 
   const weekDates = useMemo(() => {
     const start = parseISO(currentWeekStart)
@@ -84,8 +90,9 @@ export default function ScheduleConflictsPage() {
 
   const handleJumpToCalendar = (conflict: ScheduleConflict) => {
     setCurrentStore(employees.find(e => e.id === conflict.employeeId)?.storeId || '')
-    const targetDate = conflict.type === 'over_hours' ? weekDates[0] : conflict.date
-    setCurrentWeek(targetDate)
+    const conflictDate = conflict.type === 'over_hours' ? weekDates[0] : conflict.date
+    const weekStartDate = getWeekStart(parseISO(conflictDate))
+    setCurrentWeek(weekStartDate)
     setHighlight({
       employeeId: conflict.employeeId,
       scheduleIds: conflict.relatedScheduleIds,
@@ -99,13 +106,27 @@ export default function ScheduleConflictsPage() {
     setTimeout(() => setNotification(null), 3000)
   }
 
-  const handleMoveSchedule = (conflict: ScheduleConflict) => {
+  const handleOpenMoveModal = (conflict: ScheduleConflict) => {
+    if (conflict.relatedScheduleIds.length === 0) return
+    setSelectedConflict(conflict)
+    setTargetDate(conflict.date)
+    setShowMoveModal(true)
+  }
+
+  const handleMoveSchedule = () => {
+    if (!selectedConflict || !targetDate) return
+    const scheduleId = selectedConflict.relatedScheduleIds[0]
+    moveSchedule(scheduleId, targetDate)
+    setShowMoveModal(false)
+    setSelectedConflict(null)
+    showNotification('success', `班次已移动到 ${format(parseISO(targetDate), 'MM月dd日', { locale: zhCN })}`)
+  }
+
+  const handleSetRest = (conflict: ScheduleConflict) => {
     if (conflict.relatedScheduleIds.length === 0) return
     const scheduleId = conflict.relatedScheduleIds[0]
-    const currentDate = conflict.date
-    const nextDate = format(addDays(parseISO(currentDate), 1), 'yyyy-MM-dd')
-    moveSchedule(scheduleId, nextDate)
-    showNotification('success', '班次已移动到下一天')
+    setScheduleToRest(scheduleId)
+    showNotification('success', '班次已改为休息')
   }
 
   const handleDeleteSchedule = (conflict: ScheduleConflict) => {
@@ -241,12 +262,22 @@ export default function ScheduleConflictsPage() {
                             <Button 
                               variant="secondary" 
                               size="sm"
-                              onClick={() => handleMoveSchedule(conflict)}
+                              onClick={() => handleOpenMoveModal(conflict)}
                               className="flex items-center gap-1.5"
-                              title="移到下一天"
+                              title="移动到指定日期"
                             >
                               <Move className="w-3.5 h-3.5" />
                               移动
+                            </Button>
+                            <Button 
+                              variant="ghost" 
+                              size="sm"
+                              onClick={() => handleSetRest(conflict)}
+                              className="flex items-center gap-1.5 text-amber-600 hover:text-amber-700 hover:bg-amber-50"
+                              title="改为休息"
+                            >
+                              <Coffee className="w-3.5 h-3.5" />
+                              改休息
                             </Button>
                             <Button 
                               variant="ghost" 
@@ -278,6 +309,54 @@ export default function ScheduleConflictsPage() {
           )}
         </div>
       </div>
+
+      <Modal
+        open={showMoveModal}
+        onClose={() => {
+          setShowMoveModal(false)
+          setSelectedConflict(null)
+        }}
+        title="移动班次"
+        footer={
+          <>
+            <Button 
+              variant="secondary" 
+              onClick={() => {
+                setShowMoveModal(false)
+                setSelectedConflict(null)
+              }}
+            >
+              取消
+            </Button>
+            <Button onClick={handleMoveSchedule}>确认移动</Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {selectedConflict && (
+            <>
+              <div className="p-3 bg-gray-50 rounded-lg">
+                <p className="text-sm text-gray-600">
+                  将 <strong>{selectedConflict.employeeName}</strong> 的班次从{' '}
+                  <strong>{format(parseISO(selectedConflict.date), 'MM月dd日', { locale: zhCN })}</strong>{' '}
+                  移动到目标日期。
+                </p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">目标日期</label>
+                <Input
+                  type="date"
+                  value={targetDate}
+                  onChange={(value) => setTargetDate(value)}
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  {format(parseISO(targetDate), 'yyyy年MM月dd日', { locale: zhCN })}
+                </p>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
     </div>
   )
 }

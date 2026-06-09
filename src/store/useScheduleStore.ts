@@ -72,6 +72,7 @@ interface ScheduleState extends MockData {
   updateSchedule: (id: string, updates: Partial<Schedule>) => void
   deleteSchedule: (id: string) => void
   moveSchedule: (id: string, newDate: string) => void
+  setScheduleToRest: (id: string) => void
   publishSchedules: (weekStart: string) => void
   markPublishRead: (recordId: string, employeeId: string) => void
   markPublishConfirmed: (recordId: string, employeeId: string) => void
@@ -151,6 +152,18 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
       set(state => ({
         schedules: state.schedules.map(s =>
           s.id === id ? { ...s, date: newDate, startTime: timeRange.startTime, endTime: timeRange.endTime } : s
+        )
+      }))
+      saveState()
+    },
+
+    setScheduleToRest: (id) => {
+      const state = get()
+      const schedule = state.schedules.find(s => s.id === id)
+      if (!schedule) return
+      set(state => ({
+        schedules: state.schedules.map(s =>
+          s.id === id ? { ...s, shiftType: 'rest' as const, startTime: '', endTime: '', hours: 0 } : s
         )
       }))
       saveState()
@@ -298,7 +311,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
 
       set(state => ({
         schedules: state.schedules.map(s => {
-          if (weekDates.some(d => isSameDay(s.date, d)) && s.status === 'draft') {
+          if (weekDates.some(d => isSameDay(s.date, d)) && s.status === 'draft' && s.storeId === state.currentStoreId) {
             return { ...s, status: 'published' }
           }
           return s
