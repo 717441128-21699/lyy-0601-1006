@@ -87,3 +87,11 @@ export interface Holiday {
 }
 
 export type DayName = '周一' | '周二' | '周三' | '周四' | '周五' | '周六' | '周日'
+
+export interface StoreConfig {
+  storeId: string
+  morningRequired: number
+  eveningRequired: number
+}
+
+export type HolidayType = 'legal' | 'rest' | 'workday'

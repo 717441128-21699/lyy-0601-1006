@@ -17,7 +17,8 @@ import {
   Send,
   Filter,
   Store,
-  Users
+  Users,
+  AlertTriangle
 } from 'lucide-react'
 import { addDays, format, parseISO } from 'date-fns'
 import { cn } from '@/lib/utils'
@@ -53,7 +54,8 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
     addSchedule,
     deleteSchedule,
     publishSchedules,
-    copyLastWeekSchedule
+    copyLastWeekSchedule,
+    getGapInfo
   } = store
 
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -66,6 +68,16 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
 
   const weekDates = useMemo(() => getWeekDates(currentWeekStart), [currentWeekStart])
   const activeEmployee = employees.find((e: Employee) => e.id === activeId)
+
+  const weeklyGapSummary = useMemo(() => {
+    let totalGap = 0
+    weekDates.forEach(date => {
+      const morningGap = getGapInfo(date, 'morning')
+      const eveningGap = getGapInfo(date, 'evening')
+      totalGap += Math.max(0, morningGap.gap) + Math.max(0, eveningGap.gap)
+    })
+    return totalGap
+  }, [weekDates, getGapInfo])
 
   const filteredEmployees = useMemo(() => {
     return employees.filter((e: Employee) => {
@@ -241,6 +253,15 @@ export const WeeklyCalendar: React.FC<WeeklyCalendarProps> = ({
             </Button>
           </div>
         </div>
+
+        {weeklyGapSummary > 0 && (
+          <div className="px-4 py-2 bg-red-50 border-b border-red-100 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-500" />
+            <span className="text-sm font-medium text-red-700">
+              本周共缺 {weeklyGapSummary} 个班次
+            </span>
+          </div>
+        )}
 
         <div className="flex flex-1 overflow-hidden">
           <div className="w-72 border-r border-gray-200 bg-white flex flex-col">

@@ -12,6 +12,7 @@ export function calculateWeeklyHours(
 
   const weekSchedules = schedules.filter(s => {
     if (s.employeeId !== employeeId) return false
+    if (s.shiftType === 'rest') return false
     const scheduleDate = parseISO(s.date)
     return isWithinInterval(scheduleDate, { start: startDate, end: endDate })
   })

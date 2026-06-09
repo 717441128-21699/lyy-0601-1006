@@ -23,6 +23,8 @@ interface AttendanceComparison {
   attendance?: Attendance
   status: AttendanceStatus
   timeDiff: number
+  lateMinutes?: number
+  earlyMinutes?: number
 }
 
 const statusConfig: Record<AttendanceStatus, { label: string; variant: 'success' | 'warning' | 'danger' | 'info' | 'default'; bgColor: string }> = {
@@ -81,7 +83,7 @@ export default function AttendancePage() {
               timeDiff = (ae[0] * 60 + ae[1] - as[0] * 60 - as[1]) - (pe[0] * 60 + pe[1] - ps[0] * 60 - ps[1])
             }
           } else if (schedule) status = 'absent'
-          result.push({ id: `${emp.id}-${date}`, date, employeeId: emp.id, employeeName: emp.name, employeeAvatar: emp.avatar, schedule, attendance, status, timeDiff })
+          result.push({ id: `${emp.id}-${date}`, date, employeeId: emp.id, employeeName: emp.name, employeeAvatar: emp.avatar, schedule, attendance, status, timeDiff, lateMinutes: attendance?.lateMinutes, earlyMinutes: attendance?.earlyMinutes })
         }
       })
     })
@@ -239,10 +241,10 @@ export default function AttendancePage() {
               <TableBody>
                 {comparisons.map(record => {
                   const config = statusConfig[record.status]
-                  const isLate = record.status === 'late' && record.schedule && record.attendance?.checkIn
-                  const isEarly = record.status === 'early' && record.schedule && record.attendance?.checkOut
-                  const lateMin = isLate ? calcMinutesDiff(record.attendance!.checkIn!, record.schedule!.startTime) : 0
-                  const earlyMin = isEarly ? calcMinutesDiff(record.schedule!.endTime, record.attendance!.checkOut!) : 0
+                  const isLate = record.status === 'late'
+                  const isEarly = record.status === 'early'
+                  const lateMin = record.lateMinutes || (isLate && record.schedule && record.attendance?.checkIn ? calcMinutesDiff(record.attendance!.checkIn!, record.schedule!.startTime) : 0)
+                  const earlyMin = record.earlyMinutes || (isEarly && record.schedule && record.attendance?.checkOut ? calcMinutesDiff(record.schedule!.endTime, record.attendance!.checkOut!) : 0)
                   return (
                     <TableRow key={record.id} className={cn(config.bgColor, 'hover:bg-opacity-70')}>
                       <TableCell>
@@ -291,7 +293,8 @@ export default function AttendancePage() {
                           setSelectedRecord(record)
                           setMarkStatus(record.status === 'pending' ? 'normal' : record.status)
                           setMarkRemark(record.attendance?.note || '')
-                          setMarkMinutes('')
+                          const savedMinutes = record.status === 'late' ? record.lateMinutes : record.status === 'early' ? record.earlyMinutes : undefined
+                          setMarkMinutes(savedMinutes ? String(savedMinutes) : '')
                           setModalOpen(true)
                         }}>
                           <Filter className="w-3.5 h-3.5 mr-1.5" />标记

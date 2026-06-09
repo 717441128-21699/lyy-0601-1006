@@ -1,12 +1,12 @@
-import React from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useDroppable } from '@dnd-kit/core'
-import { X, User, AlertTriangle } from 'lucide-react'
+import { X, User, AlertTriangle, MoreVertical, Calendar, Sun, Moon, Briefcase } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/Badge'
 import { useScheduleStore } from '@/store/useScheduleStore'
 import { getDayName, isHoliday, formatDate } from '@/utils/dateUtils'
 import { getShiftTypeLabel } from '@/utils/scheduleUtils'
-import type { Schedule, Employee, Holiday } from '@/types'
+import type { Schedule, Employee, Holiday, HolidayType } from '@/types'
 
 interface ScheduleCellProps {
   date: string
@@ -74,7 +74,7 @@ interface ShiftSectionProps {
 }
 
 const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) => {
-  const { schedules, employees, holidays, deleteSchedule } = useScheduleStore()
+  const { schedules, employees, holidays, deleteSchedule, getGapInfo } = useScheduleStore()
 
   const dropId = `${date}-${shiftType}`
   const { setNodeRef } = useDroppable({
@@ -91,6 +91,8 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
   )
 
   const holiday = isHoliday(date, holidays)
+  const gapInfo = getGapInfo(date, shiftType)
+  const hasGap = gapInfo.gap > 0
 
   return (
     <div
@@ -98,13 +100,24 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
       className={cn(
         'flex-1 p-2 rounded-lg transition-all duration-200 min-h-[80px]',
         'border-2 border-dashed',
-        isOver
+        hasGap
+          ? 'border-red-400 bg-red-50/50'
+          : isOver
           ? 'border-primary-400 bg-primary-50'
           : 'border-gray-200 bg-gray-50/50 hover:bg-gray-50'
       )}
     >
-      <div className="text-xs font-medium text-gray-500 mb-2">
-        {shiftType === 'morning' ? '早班 08:00-16:00' : '晚班 14:00-22:00'}
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-xs font-medium text-gray-500">
+          {shiftType === 'morning' ? '早班 08:00-16:00' : '晚班 14:00-22:00'}
+        </div>
+        <div className={cn(
+          'text-xs font-medium',
+          hasGap ? 'text-red-600' : 'text-gray-500'
+        )}>
+          {gapInfo.scheduled}/{gapInfo.required}
+          {hasGap && <span className="ml-1">缺{gapInfo.gap}人</span>}
+        </div>
       </div>
       <div className="space-y-1.5">
         {daySchedules.map((schedule: Schedule) => {
@@ -126,7 +139,9 @@ const ShiftSection: React.FC<ShiftSectionProps> = ({ date, shiftType, isOver }) 
 }
 
 export const ScheduleCell: React.FC<ScheduleCellProps> = ({ date }) => {
-  const { holidays } = useScheduleStore()
+  const { holidays, setHoliday } = useScheduleStore()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   const dayName = getDayName(date)
   const dateNum = formatDate(date, 'd')
@@ -137,6 +152,26 @@ export const ScheduleCell: React.FC<ScheduleCellProps> = ({ date }) => {
     id: `cell-${date}`,
     disabled: true
   })
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  const handleContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault()
+    setMenuOpen(!menuOpen)
+  }
+
+  const handleSetHoliday = (type: HolidayType) => {
+    setHoliday(date, type)
+    setMenuOpen(false)
+  }
 
   return (
     <div
@@ -149,7 +184,11 @@ export const ScheduleCell: React.FC<ScheduleCellProps> = ({ date }) => {
           : 'bg-white border-gray-200'
       )}
     >
-      <div className="px-3 py-2 border-b border-inherit">
+      <div
+        className="px-3 py-2 border-b border-inherit cursor-pointer hover:bg-black/5 transition-colors"
+        onClick={() => setMenuOpen(!menuOpen)}
+        onContextMenu={handleContextMenu}
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="text-lg font-bold text-gray-900">{dateNum}</span>
@@ -162,14 +201,48 @@ export const ScheduleCell: React.FC<ScheduleCellProps> = ({ date }) => {
               {dayName}
             </span>
           </div>
-          {holiday && (
-            <Badge variant="warning" className="text-[10px]">
-              {holiday.name}
-              {holiday.payMultiplier > 1 && ` x${holiday.payMultiplier}`}
-            </Badge>
-          )}
+          <div className="flex items-center gap-2">
+            {holiday && (
+              <Badge variant="warning" className="text-[10px]">
+                {holiday.name}
+                {holiday.payMultiplier > 1 && ` x${holiday.payMultiplier}`}
+              </Badge>
+            )}
+            <button className="p-1 rounded hover:bg-black/5 transition-colors">
+              <MoreVertical className="w-4 h-4 text-gray-400" />
+            </button>
+          </div>
         </div>
       </div>
+      {menuOpen && (
+        <div
+          ref={menuRef}
+          className="absolute z-50 bg-white rounded-lg shadow-lg border border-gray-200 py-1 min-w-[160px]"
+          style={{ top: 'auto', left: 'auto' }}
+        >
+          <button
+            className="w-full px-3 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
+            onClick={() => handleSetHoliday('rest')}
+          >
+            <Moon className="w-4 h-4 text-blue-500" />
+            设为休息日
+          </button>
+          <button
+            className="w-full px-3 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
+            onClick={() => handleSetHoliday('legal')}
+          >
+            <Sun className="w-4 h-4 text-red-500" />
+            设为法定节假日
+          </button>
+          <button
+            className="w-full px-3 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
+            onClick={() => handleSetHoliday('workday')}
+          >
+            <Briefcase className="w-4 h-4 text-gray-500" />
+            设为普通工作日
+          </button>
+        </div>
+      )}
       <div className="flex flex-col gap-2 p-2">
         <ShiftSection date={date} shiftType="morning" isOver={isOver} />
         <ShiftSection date={date} shiftType="evening" isOver={isOver} />

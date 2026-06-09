@@ -8,7 +8,9 @@ import type {
   SwapRequest,
   Holiday,
   ShiftType,
-  AttendanceStatus
+  AttendanceStatus,
+  StoreConfig,
+  HolidayType
 } from '../types'
 import { loadFromStorage, saveToStorage } from '../utils/storage'
 import { getWeekStart, getWeekDates, isSameDay } from '../utils/dateUtils'
@@ -32,6 +34,7 @@ interface MockData {
   attendances: Attendance[]
   swapRequests: SwapRequest[]
   holidays: Holiday[]
+  storeConfigs: StoreConfig[]
 }
 
 function generateMockData(): MockData {
@@ -42,7 +45,12 @@ function generateMockData(): MockData {
     schedules: mockSchedules,
     attendances: mockAttendances,
     swapRequests: mockSwapRequests,
-    holidays: mockHolidays
+    holidays: mockHolidays,
+    storeConfigs: mockStores.map(store => ({
+      storeId: store.id,
+      morningRequired: 3,
+      eveningRequired: 3
+    }))
   }
 }
 
@@ -64,6 +72,8 @@ interface ScheduleState extends MockData {
   addEmployee: (employee: Omit<Employee, 'id'>) => void
   updateEmployee: (id: string, updates: Partial<Employee>) => void
   deleteEmployee: (id: string) => void
+  setHoliday: (date: string, type: HolidayType, name?: string, payMultiplier?: number) => void
+  getGapInfo: (date: string, shiftType: 'morning' | 'evening') => { scheduled: number; required: number; gap: number }
 }
 
 const mockData = generateMockData()
@@ -78,7 +88,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
       schedules,
       attendances,
       swapRequests,
-      holidays
+      holidays,
+      storeConfigs
     } = get()
     saveToStorage(STORAGE_KEY, {
       stores,
@@ -87,7 +98,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
       schedules,
       attendances,
       swapRequests,
-      holidays
+      holidays,
+      storeConfigs
     })
   }
 
@@ -160,32 +172,36 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
       )
 
       if (requesterSchedule && targetSchedule) {
+        const updatedSchedules = state.schedules.filter(
+          s => s.id !== requesterSchedule.id && s.id !== targetSchedule.id
+        )
+
+        const newScheduleForTarget: Schedule = {
+          id: `schedule-${Date.now()}-1`,
+          employeeId: request.targetId,
+          date: requesterSchedule.date,
+          shiftType: requesterSchedule.shiftType,
+          startTime: requesterSchedule.startTime,
+          endTime: requesterSchedule.endTime,
+          hours: requesterSchedule.hours,
+          storeId: requesterSchedule.storeId,
+          status: requesterSchedule.status
+        }
+
+        const newScheduleForRequester: Schedule = {
+          id: `schedule-${Date.now()}-2`,
+          employeeId: request.requesterId,
+          date: targetSchedule.date,
+          shiftType: targetSchedule.shiftType,
+          startTime: targetSchedule.startTime,
+          endTime: targetSchedule.endTime,
+          hours: targetSchedule.hours,
+          storeId: targetSchedule.storeId,
+          status: targetSchedule.status
+        }
+
         set(state => ({
-          schedules: state.schedules.map(s => {
-            if (s.id === requesterSchedule.id) {
-              return {
-                ...s,
-                employeeId: request.targetId,
-                date: request.targetDate,
-                shiftType: targetSchedule.shiftType,
-                startTime: targetSchedule.startTime,
-                endTime: targetSchedule.endTime,
-                hours: targetSchedule.hours
-              }
-            }
-            if (s.id === targetSchedule.id) {
-              return {
-                ...s,
-                employeeId: request.requesterId,
-                date: request.requesterDate,
-                shiftType: requesterSchedule.shiftType,
-                startTime: requesterSchedule.startTime,
-                endTime: requesterSchedule.endTime,
-                hours: requesterSchedule.hours
-              }
-            }
-            return s
-          }),
+          schedules: [...updatedSchedules, newScheduleForTarget, newScheduleForRequester],
           swapRequests: state.swapRequests.map(r =>
             r.id === id
               ? {
@@ -291,9 +307,21 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
 
     markAttendanceStatus: (id, status, remark, minutes) => {
       set(state => ({
-        attendances: state.attendances.map(a =>
-          a.id === id ? { ...a, status, note: remark, lateMinutes: minutes, earlyMinutes: minutes } : a
-        )
+        attendances: state.attendances.map(a => {
+          if (a.id !== id) return a
+          const updates: Partial<Attendance> = { status, note: remark }
+          if (status === 'late') {
+            updates.lateMinutes = minutes
+            updates.earlyMinutes = undefined
+          } else if (status === 'early') {
+            updates.earlyMinutes = minutes
+            updates.lateMinutes = undefined
+          } else {
+            updates.lateMinutes = undefined
+            updates.earlyMinutes = undefined
+          }
+          return { ...a, ...updates }
+        })
       }))
       saveState()
     },
@@ -321,6 +349,54 @@ export const useScheduleStore = create<ScheduleState>((set, get) => {
         employees: state.employees.filter(e => e.id !== id)
       }))
       saveState()
+    },
+
+    setHoliday: (date, type, name, payMultiplier) => {
+      const state = get()
+      if (type === 'workday') {
+        set(state => ({
+          holidays: state.holidays.filter(h => !isSameDay(h.date, date))
+        }))
+      } else {
+        const existingIndex = state.holidays.findIndex(h => isSameDay(h.date, date))
+        const defaultPayMultiplier = type === 'legal' ? 3 : 2
+        const defaultName = type === 'legal' ? '法定节假日' : '休息日'
+        const newHoliday: Holiday = {
+          id: existingIndex >= 0 ? state.holidays[existingIndex].id : `holiday-${Date.now()}`,
+          date,
+          name: name || defaultName,
+          type: type as 'legal' | 'rest',
+          payMultiplier: payMultiplier ?? defaultPayMultiplier
+        }
+        if (existingIndex >= 0) {
+          set(state => ({
+            holidays: state.holidays.map((h, i) => i === existingIndex ? newHoliday : h)
+          }))
+        } else {
+          set(state => ({
+            holidays: [...state.holidays, newHoliday]
+          }))
+        }
+      }
+      saveState()
+    },
+
+    getGapInfo: (date, shiftType) => {
+      const state = get()
+      const storeConfig = state.storeConfigs.find(sc => sc.storeId === state.currentStoreId)
+      const required = shiftType === 'morning'
+        ? (storeConfig?.morningRequired ?? 3)
+        : (storeConfig?.eveningRequired ?? 3)
+      const scheduled = state.schedules.filter(
+        s => s.date === date &&
+             s.shiftType === shiftType &&
+             s.storeId === state.currentStoreId
+      ).length
+      return {
+        scheduled,
+        required,
+        gap: required - scheduled
+      }
     }
   }
 })
